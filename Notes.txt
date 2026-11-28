@@ -269,7 +269,7 @@ Docker
                                         ├── package.json
                                         ├── .env
                                         └── src/
-        compose.YML
+        compose.yml
 ===============================================
 name: foodStack
 services:
@@ -292,8 +292,12 @@ services:
             NODE_ENV; production
             MONGO_URI: mongodb://mongodb:27017/authDB
             AUTH_SERVICE_URL: http://auth-service:5000
-        volumes:                                          // Persistent/ shared storage or file mounts.
+        volumes:                                          // Persistent/ shared storage or file mounts, like we can write all application logs there.
             - auth_logs:/app/logs
+            - ./Auth_Service:/app                         // Bind mount, like if image build and container is running, 
+                                                          // without bind mount the changes in localmachine code does not reflect in runnig container application, 
+                                                          /// with bind mount changes in local code will reflect in container application.
+
         networks:                                         // Network this service belongs to.
             - backend
         depends_on:                                       // start dependencies before startign this service.
@@ -405,8 +409,9 @@ services:
         image: nginx:alpine 
         ports:
             - "8080:80"
-        network:
-            = backend
+        network:                                           // one container can connect multiple networks and volumes.
+            - backend
+            - frontend
         depend_on:
             auth-service:
                 condition: service_started
@@ -421,13 +426,18 @@ services:
 volumes:
 
     mongo_data:
-    redis_data:
+    redis_data:                                     // suppose  u want to use an existing volume( u created previously).
+        external: true
+        name: existing_redis_data
     auth_logs:
     user_logs:
     vendor_logs:
 network:
     backend:
         driver: bridge
+    frontend:                           // if u want to use and existing network.
+        external: true
+        name: foodStack_frontend
 configs:
     nginx_config:
         file: ./nginx/default.conf
@@ -438,23 +448,67 @@ secrets:
     config
 =========================
 defalt.conf
-server{
-    listen:80;
-
-    location /auth/ {
-        proxy_pass http://auth-service:5000/;
+    server{
+        listen:80;
+        
+        location / {
+            return 200 "FoodStack API gateway";
+        }
+        location /auth/ {
+            proxy_pass http://auth-service:5000/;
+        }
+        location /user/ {
+            proxy_pass http://user-service:5000/;
+        }
     }
-    location /user/ {
-        proxy_pass http://user-service:5000/;
-    }
-}
-example: when u hit : locahost:8080/auth/login , it will go to auth service.
+    example: when u hit : locahost:8080/auth/login , it will go to auth service.
 =========================
    secrets
 =========================
 - not only jwt_secret we will put certificates as well.
 it is like a caCert.txt( we used certificate in the kafaka ) , and then we used that as varible in kafka fonfiguration
 like that files we put in secrets.
+inside Node.js 
+-------------
+import fs = require('fs');
+const JWT_SECRET = fs.readFileSync("/run/secrets/jwt_secret","utf-8").trim(); // in Docker container we use "run" in local machine we use path it ../../secre....
+
+========================
+    COMPOSE COMMANDS
+-----------------------
+1. Start all services (docker compose up or docker compose -f file_name < command> )
+    -> Reads compose file, create images if needed, containers, volumes and networks, starts services and Displays container logs in the terminal
+2. Start in detached move( docker compose up -d)
+    -> containers run in background
+3. Build images and start (docker compose up --build or docker compose up --build -d)
+3. Start particular service (docker compose up -d auth-service)
+4. Start multiple service ( docker compose up -d auth-service vendor-service)
+5. Stop all services( docker compose stop )
+6. Stop particular service( docker compose stop auth-service)
+7. Start Stopped container( docker compose start or docker compose start auth-service)
+    - "start" starts existing container
+    - "up"  created if necessary and then starts.
+8. Restart services (docker compose restart)
+9. Stop and Remove containers (docker compose down)
+10. Remove every thing includeing volumes( docker compose down -v)
+11.Rebuild and update containers (docker compose build auth-service)
+12. Rebuild all services (docker compose build   or docker compose up -d --build)
+13. Docker compose logs ( docker compose logs)
+    - Follow live logs    ( docker compose logs -f)
+    - Show only 100 logs  (docker compose logs --tail:100)
+    - logs of particular service( docker compose logs auth-service)
+    - Follow particular service( docker compose logs -f auth-service)
+    - Follow multiple service( docker compose logs -f auth-service vendor-service)
+14. Execute commands in running container
+    - docker compose exec auth-service sh
+         then , use ls, cd , mkdir....
+    - exit
+    - Open mongodb shell (docker compose exec mongodb mongosh)
+15. Check container status
+    1. show all services 
+        - docker compose ps 
+    2. show all contaiers includeing stopped.
+        - docker compose ps -a 
 
 
 
