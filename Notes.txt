@@ -124,6 +124,16 @@ Docker
                 - RUN : Executes the command while building the Docker image.
                 - npm ci : cleanly install,it removes existing version, AND it installs exact version mentioned in package-lock.json
                 --omit:dev : skips development dependencies.
+            ex: RUN mkdir -p /app/data/logs
+                - p  : create folders if not exitsts, like if app or app/data or app/data/logs are not ther it creates.
+            ex: RUN IF["$NODE_ENV" = "production"]; then\
+                     npm ci --omit:dev; \
+                    else \
+                     npm ci;\
+                    fi
+                - we will get "NODE_ENV" from the external like in docker-compose ( see in docker dompose);
+                    args:
+                        NODE_ENV = production
         5.ENV key=value
             - Sets an environment variable.
             ex: ENV PORT=5000
@@ -214,12 +224,237 @@ Docker
     6. writing data to the file 
         - echo "hello world" >> file_name.txt
 
+========================================================================================================================
+8. Docker compose
+========================================================================================================================
+    - Docker compose is a tool used to define, create and manage multiple "Docker containers" using a single "YML/YAML" configuratino file.
+        like instead of creating and starting each container seperately we can create,start and stop with one commmand.
+    - A docker compose file is a YAML/YML configuratino file that describes how the application should run,.
+        ex: major parts of the docker file.
+            services: 
+                // defines what containers to create and how they shold run.
+            volums:
+                // Defines Persistent storage shared with containers.
+            networks:
+                // Defines how containers communicate.
+            configs:
+                // Defines not-sensitive configuratino files.
+            secrets:
+                // Defines sensitive information such as passwords and API keys.
+                                    FoodStack/
+                                    │
+                                    ├── compose.yaml
+                                    ├── .env
+                                    │
+                                    ├── nginx/
+                                    │   └── default.conf
+                                    │
+                                    ├── secrets/
+                                    │   └── jwt_secret.txt
+                                    │
+                                    ├── Auth-Service/
+                                    │   ├── Dockerfile
+                                    │   ├── package.json
+                                    │   ├── .env
+                                    │   └── src/
+                                    │
+                                    ├── User-Service/
+                                    │   ├── Dockerfile
+                                    │   ├── package.json
+                                    │   ├── .env
+                                    │   └── src/
+                                    │
+                                    └── Vendor-Service/
+                                        ├── Dockerfile
+                                        ├── package.json
+                                        ├── .env
+                                        └── src/
+        compose.YML
+===============================================
+name: foodStack
+services:
+    auth-service:                                         // AUTH SERVICE 
+        build:                                            // BUILD an image using Docker file 
+            context: ./Auth_Service
+            Dockerfile: Dockerfile
+            args:
+                NODE_ENV: production                      // Build-time arguments.
+        image: foodStack-auth:v1                          // Name/tag for the image
+        container_name: foodStack-auth                    // container name, if not mentioned it will assign random one.
+        ports:                                            // Host port : Container Port 
+            - "5001:5000"
+        expose:                                           // additional container port for documentation.
+            -"5000"
+        env_file:                                         // Load variables from this file.
+            - ./Auth_Service/.env
+        environment:                                      // environment variables passed directly to the container 
+            PORT: 5000
+            NODE_ENV; production
+            MONGO_URI: mongodb://mongodb:27017/authDB
+            AUTH_SERVICE_URL: http://auth-service:5000
+        volumes:                                          // Persistent/ shared storage or file mounts.
+            - auth_logs:/app/logs
+        networks:                                         // Network this service belongs to.
+            - backend
+        depends_on:                                       // start dependencies before startign this service.
+            mongodb:
+                condition: service-healthy                // other, service-started, service-completed-successfully
+            redis:                                        // checkign the dependency status.
+                condition: service-healthy
+        restart: unless-stopped.                          // other, no(never automatically start), always, on-failure, unless-stopped.
 
+        command: npm start                                // we will mentino this in the docker file.
 
+        working_dir: /app                                 // we will mentino this in the docker file.
 
+        user: "1000:1000"                                 // we will mentino this in the docker file.
 
+        secrets:
+            -jwt_secret
+    user-service:
+        build:
+            context: ./User_Service
+            Dockerfile: Dockerfile
+        image: foodStack-user:v1
+        ports:
+            -"5002:5000"
+        env_file: 
+            - ./User_Service/.env
+        environment:
+            PORT: 5000
+            REDIS_UTL: redis://redis:6379
+            AUTH_SERVICE_URL: http://auth-service:5000
+        volumes:
+            - user_logs: /app/logs 
+        networks:
+            - backend
+        depends_on:
+            mongodb:
+                condition: service_healthy
+            redis:
+                condition: service-healthy
+            auth-service:
+                condition: service_started
+        restart: unless-stopped
+        secrets:
+            -jwt_secret
+    vendor-service:
+        build:
+            context: ./Vendor_Service
+            deockerfile: Dockerfile
+        image: foodstack- vendor:v1
+        ports:
+            -"5003:5000"
+        env_file:
+            - ./Vendor_Service/.env
+        environment:
+            NODE_ENV:production
+            AUTH_SERVICE_URL:http://auth-service:5000
+            USER_SERVICE_URL:HTTP://user-service:5000
+        volumes:
+            -vendor_logs:/app/logs
+        network:
+            -backend
+        restart: unless-stopped
+        depends_on:
+            mongodb:
+                condition: service_healthy
+            redis:
+                condition: service-healthy
+            auth-service:
+                condition: service_started
+    mngodb:
+        image: mongodb:B 
+        ports:
+            -"27017:27017"
+        volumes:
+            - mongodb_data: /data/db
+        network:
+            - backend
+        restart: unless-stop
+        healthcheck:
+            test:
+                [
+                    "CMD",
+                    "mongosh",
+                    "--puiet",
+                    "--eval",
+                    "db.adminCommand('ping').ok"
+                ]
+            interval: 10s
+            timeout: 5s
+            retries: 5
+            start_period: 20s
+    redis:
+        image: redis:7-alpine
+        ports:
+            -"6379:6379"
+        volumes:
+            -redis_data:/data
+        network:
+            - backend
+        restart: unless-stopped
+        command: redis-server --appendonly yes
+        healthcheck:
+            test:["CMD", "redis-cli", "pind"]
+            interval: 10s
+            timeout: 5s
+            retries:5
+            start_period: 5s
+    nginx:                                                 // it is the gateway her it transers req to respected services.
+        image: nginx:alpine 
+        ports:
+            - "8080:80"
+        network:
+            = backend
+        depend_on:
+            auth-service:
+                condition: service_started
+            user-service:
+                condition: service_started
+            vendor-service:
+                condition: service_started
+        configs:
+            - source: nginx_config
+              target: /etc/nginx/conf.d/default.conf
+        restart: unless-stopped
+volumes:
 
+    mongo_data:
+    redis_data:
+    auth_logs:
+    user_logs:
+    vendor_logs:
+network:
+    backend:
+        driver: bridge
+configs:
+    nginx_config:
+        file: ./nginx/default.conf
+secrets:
+    jwt_secret:
+        fiel: ./secrets/jwt_secret.txt
+=========================
+    config
+=========================
+defalt.conf
+server{
+    listen:80;
 
+    location /auth/ {
+        proxy_pass http://auth-service:5000/;
+    }
+    location /user/ {
+        proxy_pass http://user-service:5000/;
+    }
+}
+example: when u hit : locahost:8080/auth/login , it will go to auth service.
+=========================
+   secrets
+=========================
+- not only jwt_secret we will put certificates as well.
+it is like a caCert.txt( we used certificate in the kafaka ) , and then we used that as varible in kafka fonfiguration
+like that files we put in secrets.
 
 
 
